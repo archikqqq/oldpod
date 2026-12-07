@@ -2,6 +2,7 @@ package io.github.archikqqq.oldpod.ui.wheel
 
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -9,8 +10,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,12 +19,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.key.Key
@@ -41,30 +42,34 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import io.github.archikqqq.oldpod.R
-import io.github.archikqqq.oldpod.ui.theme.DarkEdge
 import io.github.archikqqq.oldpod.ui.theme.DeviceStyle
 import io.github.archikqqq.oldpod.ui.theme.Feedback
-import io.github.archikqqq.oldpod.ui.theme.LightEdge
+import io.github.archikqqq.oldpod.ui.theme.IPodTokens
+import io.github.archikqqq.oldpod.ui.theme.rim
 import io.github.archikqqq.oldpod.ui.theme.MaterialPart
 import io.github.archikqqq.oldpod.ui.theme.PodText
 import io.github.archikqqq.oldpod.ui.theme.matte
 import kotlin.math.PI
-import kotlin.math.atan2
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.exp
+import kotlin.math.sin
 
 enum class WheelKey(val label: String) {
-    MENU("Назад"), SELECT("Выбрать"), PLAY("Воспроизведение / пауза"),
-    PREVIOUS("Предыдущий трек"), NEXT("Следующий трек"),
+    MENU("Back"), SELECT("Select"), PLAY("Play / Pause"),
+    PREVIOUS("Previous track"), NEXT("Next track"),
 }
 
-private const val CenterRatio = 0.36f
+private const val CenterRatio = IPodTokens.CenterRatio
 
 @Composable
 fun ClickWheel(
     diameter: Dp,
     style: DeviceStyle,
-    onStep: (Int) -> Unit,
+    onStep: (Int, Double) -> Unit,
     onTap: (WheelKey) -> Unit,
     onHold: (WheelKey) -> Unit,
     onRelease: () -> Unit,
@@ -73,32 +78,43 @@ fun ClickWheel(
     val center = style[MaterialPart.CENTER]
     val tick = rememberClick()
     val view = LocalView.current
-    val step by rememberUpdatedState<(Int) -> Unit> { direction ->
-        if (style[Feedback.HAPTIC]) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        if (style[Feedback.SOUND]) tick.play()
-        onStep(direction)
+    var pressing by remember { mutableStateOf<WheelKey?>(null) }
+    var lastFeedback by remember { mutableLongStateOf(-IPodTokens.FeedbackInterval) }
+    val step by rememberUpdatedState<(Int, Double) -> Unit> { detents, velocity ->
+        val now = SystemClock.uptimeMillis()
+        if (now - lastFeedback >= IPodTokens.FeedbackInterval) {
+            lastFeedback = now
+            if (style[Feedback.HAPTIC]) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (style[Feedback.SOUND]) tick.play()
+        }
+        onStep(detents, velocity)
     }
     val tap by rememberUpdatedState(onTap)
     val hold by rememberUpdatedState(onHold)
     val release by rememberUpdatedState(onRelease)
 
     Box(
-        Modifier.size(diameter).clip(CircleShape).matte(wheel.color)
-            .border(1.dp, Brush.verticalGradient(listOf(DarkEdge.copy(alpha = .7f), LightEdge)), CircleShape)
+        Modifier.size(diameter)
+            .offset {
+                val shifted = pressing != null && pressing != WheelKey.SELECT
+                IntOffset(0, if (shifted) IPodTokens.PressShift.dp.roundToPx() else 0)
+            }
+            .clip(CircleShape).matte(wheel.color, pressed = pressing != null && pressing != WheelKey.SELECT)
+            .border(IPodTokens.GrooveWidth.dp, rim(wheel.color, inset = true), CircleShape)
             .semantics {
-                contentDescription = "Колёсико"
+                contentDescription = "Click Wheel"
                 customActions = WheelKey.entries.map { key -> CustomAccessibilityAction(key.label) { tap(key); true } } +
                     listOf(
-                        CustomAccessibilityAction("Вверх") { step(-1); true },
-                        CustomAccessibilityAction("Вниз") { step(1); true },
-                        CustomAccessibilityAction("Главное меню") { hold(WheelKey.MENU); true },
+                        CustomAccessibilityAction("Up") { step(-1, 0.0); true },
+                        CustomAccessibilityAction("Down") { step(1, 0.0); true },
+                        CustomAccessibilityAction("Main Menu") { hold(WheelKey.MENU); true },
                     )
             }
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (event.key) {
-                    Key.DirectionUp -> step(-1)
-                    Key.DirectionDown -> step(1)
+                    Key.DirectionUp -> step(-1, 0.0)
+                    Key.DirectionDown -> step(1, 0.0)
                     Key.DirectionCenter, Key.Enter, Key.Spacebar -> tap(WheelKey.SELECT)
                     Key.DirectionLeft -> tap(WheelKey.PREVIOUS)
                     Key.DirectionRight -> tap(WheelKey.NEXT)
@@ -118,7 +134,8 @@ fun ClickWheel(
                     if (start.getDistance() >= outer) return@awaitEachGesture
                     down.consume()
                     val key = zone(start, inner)
-                    val motion = WheelMotion(angle(start))
+                    var motion = WheelMotion(angle(start), down.uptimeMillis)
+                    pressing = key
                     val longPress = key in listOf(WheelKey.MENU, WheelKey.PREVIOUS, WheelKey.NEXT)
                     var waiting = if (longPress) viewConfiguration.longPressTimeoutMillis else Long.MAX_VALUE
                     var held = false
@@ -131,33 +148,34 @@ fun ClickWheel(
                             if (event == null) {
                                 held = true
                                 hold(key)
-                                waiting = if (key == WheelKey.MENU) Long.MAX_VALUE else 140
+                                waiting = if (key == WheelKey.MENU) Long.MAX_VALUE else IPodTokens.SeekRepeatMillis
                                 continue
                             }
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (change.isConsumed) break
                             val point = change.position - origin
                             val canRotate = key != WheelKey.SELECT && point.getDistance() in inner..outer
-                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop ||
-                                !canRotate && key != WheelKey.SELECT || zone(point, inner) != key && key == WheelKey.SELECT
+                            if ((!canRotate && key != WheelKey.SELECT) ||
+                                (key == WheelKey.SELECT && zone(point, inner) != key)
                             ) {
                                 moved = true
                                 if (!held) waiting = Long.MAX_VALUE
+                            }
+                            if (!held && canRotate) {
+                                val raw = angle(point)
+                                if (!inRing) motion = WheelMotion(raw, change.uptimeMillis)
+                                val detents = motion.move(raw, change.uptimeMillis)
+                                if (detents != 0) {
+                                    moved = true
+                                    pressing = null
+                                    waiting = Long.MAX_VALUE
+                                    step(detents, motion.velocity)
+                                }
                             }
                             if (!change.pressed) {
                                 change.consume()
                                 if (!held && !moved && zone(point, inner) == key) tap(key)
                                 break
-                            }
-                            if (!held && canRotate) {
-                                val degrees = angle(point)
-                                if (!inRing) motion.resumeAt(degrees)
-                                val detents = motion.move(degrees)
-                                if (detents != 0) {
-                                    moved = true
-                                    waiting = Long.MAX_VALUE
-                                    repeat(kotlin.math.abs(detents)) { step(if (detents > 0) 1 else -1) }
-                                }
                             }
                             inRing = canRotate
                             if (!held && longPress && !moved) {
@@ -167,6 +185,7 @@ fun ClickWheel(
                             change.consume()
                         }
                     } finally {
+                        pressing = null
                         if (held) release()
                     }
                 }
@@ -178,9 +197,19 @@ fun ClickWheel(
         WheelGlyph(WheelKey.NEXT, wheel.ink, Modifier.align(Alignment.CenterEnd).padding(end = diameter * .105f))
         WheelGlyph(WheelKey.PLAY, wheel.ink, Modifier.align(Alignment.BottomCenter).padding(bottom = diameter * .105f))
 
-        Box(Modifier.align(Alignment.Center).size(diameter * CenterRatio).clip(CircleShape)
-            .matte(center.color)
-            .border(1.dp, Brush.verticalGradient(listOf(DarkEdge.copy(alpha = .88f), LightEdge.copy(alpha = .6f))), CircleShape))
+        Canvas(Modifier.matchParentSize()) {
+            val radius = size.minDimension * .455f
+            repeat(24) { index ->
+                val angle = index * PI / 12
+                val end = Offset((radius * sin(angle)).toFloat(), (-radius * kotlin.math.cos(angle)).toFloat())
+                val length = if (index % 6 == 0) .945f else .975f
+                drawLine(wheel.ink.copy(alpha = .60f), this.center + end * length, this.center + end, 1.dp.toPx())
+            }
+        }
+        Box(Modifier.align(Alignment.Center).size(diameter * CenterRatio)
+            .offset { IntOffset(0, if (pressing == WheelKey.SELECT) IPodTokens.PressShift.dp.roundToPx() else 0) }
+            .clip(CircleShape).matte(center.color, centerButton = true, pressed = pressing == WheelKey.SELECT)
+            .border(IPodTokens.GrooveWidth.dp, rim(center.color), CircleShape))
     }
 }
 
@@ -217,10 +246,10 @@ private fun zone(point: Offset, inner: Float): WheelKey {
     }
 }
 
-private fun angle(point: Offset) = atan2(point.y.toDouble(), point.x.toDouble()) * 180 / PI
+private fun angle(point: Offset) = wheelStep(point.x.toDouble(), point.y.toDouble())
 
 private class MechanicalClick {
-    private val pool = SoundPool.Builder().setMaxStreams(4)
+    private val pool = SoundPool.Builder().setMaxStreams(1)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
         .build()
@@ -229,7 +258,11 @@ private class MechanicalClick {
 
     fun load(context: android.content.Context) {
         pool.setOnLoadCompleteListener { _, _, status -> ready = status == 0 }
-        sample = pool.load(context, R.raw.wheel_click, 1)
+        val file = File(context.cacheDir, "wheel-tick-v02.wav")
+        sample = runCatching {
+            if (!file.isFile) file.writeBytes(clickWave())
+            pool.load(file.path, 1)
+        }.getOrDefault(0)
     }
 
     fun play() {
@@ -248,4 +281,29 @@ private fun rememberClick(): MechanicalClick {
         onDispose { sound.release() }
     }
     return sound
+}
+
+private fun clickWave(): ByteArray {
+    val rate = IPodTokens.SampleRate
+    val count = (rate * IPodTokens.SampleSeconds).toInt()
+    val pcmBytes = count * 2
+    return ByteBuffer.allocate(44 + pcmBytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+        put("RIFF".toByteArray())
+        putInt(36 + pcmBytes)
+        put("WAVEfmt ".toByteArray())
+        putInt(16)
+        putShort(1)
+        putShort(1)
+        putInt(rate)
+        putInt(rate * 2)
+        putShort(2)
+        putShort(16)
+        put("data".toByteArray())
+        putInt(pcmBytes)
+        repeat(count) { index ->
+            val t = index.toDouble() / rate
+            val wave = sin(2 * PI * IPodTokens.ClickHz * t) * exp(-6 * index.toDouble() / count)
+            putShort((wave * 24000).toInt().toShort())
+        }
+    }.array()
 }

@@ -38,11 +38,12 @@ import androidx.compose.ui.zIndex
 import io.github.archikqqq.oldpod.data.media.Album
 import io.github.archikqqq.oldpod.data.media.rememberArtwork
 import io.github.archikqqq.oldpod.ui.theme.PodText
+import io.github.archikqqq.oldpod.ui.theme.IPodTokens
 import kotlin.math.abs
 import kotlin.math.floor
 
-private val FlowTop = Color(0xFF333842)
-private val FlowFloor = Color(0xFF24262C)
+private val FlowTop = Color(0xFF18181B)
+private val FlowFloor = Color(0xFF242428)
 private val FlowText = Color(0xFFEAEAF0)
 
 @Composable
@@ -50,12 +51,11 @@ fun CoverFlow(
     albums: List<Album>,
     selected: Int,
     modifier: Modifier = Modifier,
-    preview: Boolean = false,
 ) {
-    val page by animateFloatAsState(selected.toFloat(), tween(270), label = "Cover Flow position")
+    val page by animateFloatAsState(selected.toFloat(), tween(IPodTokens.FlowMillis), label = "Cover Flow position")
     val album = albums.getOrNull(selected)
     BoxWithConstraints(modifier.clipToBounds().background(Brush.verticalGradient(listOf(FlowTop, FlowFloor)))) {
-        val side = minOf(maxWidth * if (preview) .58f else .43f, maxHeight * if (preview) .60f else .54f)
+        val side = minOf(maxWidth * .43f, maxHeight * .54f)
         if (album == null) {
             CoverWithReflection(null, Modifier.align(Alignment.Center).size(side, side * 1.24f))
             return@BoxWithConstraints
@@ -69,13 +69,13 @@ fun CoverFlow(
                 val distance = abs(offset)
                 CoverWithReflection(
                     albums[index].cover,
-                    Modifier.align(if (preview) Alignment.Center else Alignment.TopCenter)
-                        .padding(top = if (preview) 0.dp else 10.dp)
+                    Modifier.align(Alignment.TopCenter)
+                        .padding(top = 10.dp)
                         .size(side, side * 1.24f)
                         .zIndex(-distance)
                         .graphicsLayer {
                             val angle = offset.coerceIn(-1f, 1f)
-                            rotationY = -angle * 60f
+                            rotationY = -angle * IPodTokens.CoverTilt
                             scaleX = 1f - distance.coerceAtMost(3f) * .075f
                             scaleY = scaleX
                             translationX = side.toPx() * (angle * .65f + (offset - angle) * .29f)
@@ -84,17 +84,15 @@ fun CoverFlow(
                 )
             }
         }
-        if (!preview) {
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
-                PodText(album.title, Modifier.fillMaxWidth(), FlowText, 15, bold = true, align = TextAlign.Center)
-                PodText(album.artist, Modifier.fillMaxWidth(), Color(0xFFC1CBD5), 12, align = TextAlign.Center)
-            }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
+            PodText(album.title, Modifier.fillMaxWidth(), FlowText, 15, bold = true, align = TextAlign.Center)
+            PodText(album.artist, Modifier.fillMaxWidth(), Color(0xFFC1CBD5), 12, align = TextAlign.Center)
         }
     }
 }
 
 @Composable
-fun CoverWithReflection(uri: Uri?, modifier: Modifier = Modifier) {
+private fun CoverWithReflection(uri: Uri?, modifier: Modifier = Modifier) {
     val artwork = rememberArtwork(uri)
     BoxWithConstraints(modifier.clipToBounds()) {
         val side = minOf(maxWidth, maxHeight / 1.24f)
@@ -121,7 +119,7 @@ fun CoverWithReflection(uri: Uri?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CoverFace(art: androidx.compose.ui.graphics.ImageBitmap?, modifier: Modifier) {
+internal fun CoverFace(art: androidx.compose.ui.graphics.ImageBitmap?, modifier: Modifier) {
     if (art != null) {
         Image(art, null, modifier, contentScale = ContentScale.Crop)
     } else {

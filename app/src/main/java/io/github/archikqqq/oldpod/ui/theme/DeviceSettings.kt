@@ -14,31 +14,36 @@ import kotlinx.coroutines.flow.map
 import java.io.IOException
 
 enum class Matte(val label: String, val color: Color) {
-    WHITE("Белый", Color(0xFFECE9E2)),
-    BLACK("Чёрный", Color(0xFF202024)),
-    GRAY("Серый", Color(0xFF8E9094)),
-    SILVER("Серебристый", Color(0xFFC6C8CC)),
-    RED("Красный", Color(0xFFC62828)),
-    BLUE("Синий", Color(0xFF245A96)),
-    PURPLE("Фиолетовый", Color(0xFF583978)),
-    ORANGE("Оранжевый", Color(0xFFD85A24)),
-    YELLOW("Жёлтый", Color(0xFFDFB12A)),
-    GREEN("Зелёный", Color(0xFF3D6A47)),
-    PINK("Розовый", Color(0xFFD4688A));
+    WHITE("White", Color(0xFFF4F5F8)),
+    BLACK("Black", Color(0xFF202024)),
+    GRAY("Gray", Color(0xFFB9BCC3)),
+    SILVER("Silver", Color(0xFFD5D8DE)),
+    RED("Red", Color(0xFFB3262E)),
+    BLUE("Blue", Color(0xFF2F66B5)),
+    PURPLE("Purple", Color(0xFF6E4C9E)),
+    ORANGE("Orange", Color(0xFFE0762B)),
+    YELLOW("Yellow", Color(0xFFE8C53A)),
+    GREEN("Green", Color(0xFF4E9A51)),
+    PINK("Pink", Color(0xFFE27BA0));
 
-    val ink get() = if (color.luminance() < 0.18f) Color(0xFFEAEAEF) else Color(0xFF242428)
+    val ink: Color get() {
+        val light = Color(0xFFEAEAEF)
+        val dark = Color(0xFF242428)
+        val brightness = color.luminance() + .05f
+        return if ((light.luminance() + .05f) / brightness > brightness / (dark.luminance() + .05f)) light else dark
+    }
 }
 
 enum class MaterialPart(val label: String, val initial: Matte) {
-    BODY("Корпус", Matte.WHITE),
-    WHEEL("Колёсико", Matte.GRAY),
-    CENTER("Центральная кнопка", Matte.WHITE);
+    BODY("Body", Matte.WHITE),
+    WHEEL("Wheel", Matte.GRAY),
+    CENTER("Center Button", Matte.WHITE);
 
     val key = stringPreferencesKey("material_${name.lowercase()}")
 }
 
 enum class Feedback(val label: String) {
-    SOUND("Звук щелчка"), HAPTIC("Виброотклик");
+    SOUND("Click Sound"), HAPTIC("Haptics");
 
     val key = booleanPreferencesKey("feedback_${name.lowercase()}")
 }
@@ -60,7 +65,20 @@ class DeviceSettings(context: Context) {
         )
     }
 
-    fun rating(trackId: String) = preferences.map { it[ratingKey(trackId)] ?: 0 }
+    val ratings = preferences.map { settings ->
+        settings.asMap().mapNotNull { (key, value) ->
+            if (key.name.startsWith("rating_") && value is Int) {
+                key.name.removePrefix("rating_") to value
+            } else null
+        }.toMap()
+    }
+
+    suspend fun resetAppearance() {
+        store.edit { values ->
+            MaterialPart.entries.forEach { values.remove(it.key) }
+            Feedback.entries.forEach { values.remove(it.key) }
+        }
+    }
 
     suspend fun setMaterial(part: MaterialPart, matte: Matte) {
         store.edit { it[part.key] = matte.name }
@@ -70,9 +88,12 @@ class DeviceSettings(context: Context) {
         store.edit { it[feedback.key] = enabled }
     }
 
-    suspend fun changeRating(trackId: String, delta: Int) {
+    suspend fun changeRating(trackId: String, legacyId: String?, delta: Int) {
         val key = ratingKey(trackId)
-        store.edit { it[key] = ((it[key] ?: 0) + delta).coerceIn(1, 5) }
+        store.edit { values ->
+            val previous = values[key] ?: legacyId?.let { values[ratingKey(it)] } ?: 0
+            values[key] = (previous + delta).coerceIn(0, 5)
+        }
     }
 }
 

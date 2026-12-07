@@ -34,7 +34,10 @@ fun MediaController.snapshot(): Playback {
     )
 }
 
-fun MediaController.playSongs(songs: List<Song>, index: Int) {
+internal fun validQueueIndex(size: Int, index: Int) = index in 0 until size
+
+fun MediaController.playSongs(songs: List<Song>, index: Int): Boolean {
+    if (!validQueueIndex(songs.size, index)) return false
     val items = songs.map { song ->
         MediaItem.Builder().setMediaId(song.uri.toString()).setUri(song.uri)
             .setMediaMetadata(MediaMetadata.Builder()
@@ -44,6 +47,7 @@ fun MediaController.playSongs(songs: List<Song>, index: Int) {
     setMediaItems(items, index, 0)
     prepare()
     play()
+    return true
 }
 
 fun MediaController.toggle() {
