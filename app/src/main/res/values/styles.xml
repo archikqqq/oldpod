@@ -1,0 +1,7 @@
+<resources>
+    <style name="OldPod" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#282B31</item>
+        <item name="android:colorAccent">#2B5876</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
